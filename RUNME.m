@@ -1,10 +1,10 @@
-clear; clc; close all;
+%clear; clc; close all;
 
 rng(42);
-
 %% Dataset Path
-dataset_origa = "ORIGA/*.jpg";
-dataset_g1020 = "G1020_Cleaned/*.jpg";
+
+dataset_origa = "ORIGA/Images_Cropped/*.jpg";
+dataset_g1020 = "G1020/Images_Cropped/*.jpg";
 
 origa_list = 'OrigaList.csv';
 g1020_list = 'G1020.csv';
@@ -18,17 +18,14 @@ jumlah_g1020 = size(G1020_img, 1);
 
 fprintf('Found %i images in dataset ORIGA\n', jumlah_origa);
 fprintf('Found %i images in dataset G1020\n', jumlah_g1020);
-
-
 %% INFO of G1020
+
 fprintf('Class Distribution of G1020:\n')
 tabulate(G1020_label);
-
 %% INFO of ORIGA
+
 fprintf('Class Distribution of ORIGA:\n')
 tabulate(ORIGA_label);
-
-
 %% Equalized the dataset
 
 % We take the normal only from the ORIGA dataset because of its high
@@ -43,7 +40,6 @@ ORIGA_healty = ORIGA_img(~ORIGA_idx);
 
 SICKLY_img = [ORIGA_sick;G1020_sick];
 SICKLY_label = ones(size(SICKLY_img, 1), 1);
-
 rand_idx = randperm(size(ORIGA_healty, 1));
 ORIGA_healty = ORIGA_healty(rand_idx(1:size(SICKLY_label, 1)));
 
@@ -56,8 +52,7 @@ IMAGE_LABEL = IMAGE_LABEL(rand_idx);
 
 tabulate(IMAGE_LABEL);
 fprintf("Total Data: %i\n", length(IMAGE_LABEL));
-
-%% Preprocessing
+%% PreprocessingBefore_Img
 
 % Grayscale conversion
 IMAGE_DATA = cellfun(@(img) im2gray(img), IMAGE_DATA, ...
@@ -71,7 +66,6 @@ for i = 1:5
     imshow(IMAGE_DATA{i});
     title(['Class ', num2str(IMAGE_LABEL(i))]);
 end
-
 %% StratifiedKFold
 
 c = cvpartition(IMAGE_LABEL,"KFold", 5, "Stratify", true);
@@ -110,7 +104,6 @@ for i = 1:c.NumTestSets
     fprintf("Augmentasi label 1: %i\n", sum(AugLabel == 1));
     fprintf('\n');
 end
-
 %% 5 Random Images After Augmentation
 
 % Mengambil Fold pertama
@@ -178,10 +171,18 @@ for fold = 1:c.NumTestSets
     
 end
 
-fprintf("\nEkstraksi fitur DWT selesai!\n");
+fprintf("\nEkstraksi fitur DWT selesai!\n");    
+%%
+fold = 1;
+
+DrawWaveletComparison( ...
+    K_train_img{fold}, ...
+    K_train_label{fold}, ...
+    K_subband_dwt_train{fold});
+%% Wavelet GLCM Extraction Features
 
 %% Wavelet GLCM Extraction Features
-FeatureExtracted = {'Dissimilarity','Correlation','Homogeneity','Contrast','Energy'};
+FeatureExtracted = {'Dissimilarity','Correlation','Homogeneity','Contrast','Energy','Entropy'}; 
 FeatureLength = numel(FeatureExtracted);
 offsets = [0 1; -1 1; -1 0; -1 -1];
 OffsetLength = size(offsets, 1);
@@ -212,18 +213,21 @@ for i = 1:c.NumTestSets
             GLCM = graycomatrix(sb, 'Offset', offsets, 'NumLevels', glcmLevels, ...
                                 'GrayLimits', [0 1], 'Symmetric', true);
 
-            props = graycoprops(GLCM, FeatureExtracted(2:end));
+            props = graycoprops(GLCM, FeatureExtracted(2:end-1));  
 
             dissim = zeros(1, OffsetLength);
+            entropy = zeros(1, OffsetLength);                      
             for m = 1:OffsetLength
                 P = double(GLCM(:,:,m));
                 P = P ./ sum(P(:));
                 dissim(m) = sum(sum(P .* absDiff));
+                Pnz = P(P > 0);                                    
+                entropy(m) = -sum(Pnz .* log2(Pnz));              
             end
 
             base = (k-1) * featPerSub;
             train_glcm_res(j, base + (1:featPerSub)) = ...
-                [dissim, props.Correlation, props.Homogeneity, props.Contrast, props.Energy];
+                [dissim, props.Correlation, props.Homogeneity, props.Contrast, props.Energy, entropy];   
         end
     end
     K_glcm_train{i} = train_glcm_res;
@@ -238,22 +242,26 @@ for i = 1:c.NumTestSets
 
     for j = 1:test_length
         for k = 1:nSub
-            sb = mat2gray(subband_cell{j}{k});          % scale to [0,1]
+            % scale to [0,1]
+            sb = mat2gray(subband_cell{j}{k});    
             GLCM = graycomatrix(sb, 'Offset', offsets, 'NumLevels', glcmLevels, ...
                                 'GrayLimits', [0 1], 'Symmetric', true);
 
-            props = graycoprops(GLCM, FeatureExtracted(2:end));
+            props = graycoprops(GLCM, FeatureExtracted(2:end-1));   
 
             dissim = zeros(1, OffsetLength);
+            entropy = zeros(1, OffsetLength);                       
             for m = 1:OffsetLength
                 P = double(GLCM(:,:,m));
                 P = P ./ sum(P(:));
                 dissim(m) = sum(sum(P .* absDiff));
+                Pnz = P(P > 0);                                     
+                entropy(m) = -sum(Pnz .* log2(Pnz));                
             end
 
             base = (k-1) * featPerSub;
             test_glcm_res(j, base + (1:featPerSub)) = ...
-                [dissim, props.Correlation, props.Homogeneity, props.Contrast, props.Energy];
+                [dissim, props.Correlation, props.Homogeneity, props.Contrast, props.Energy, entropy];
         end
     end
     K_glcm_test{i} = test_glcm_res;
@@ -261,7 +269,6 @@ for i = 1:c.NumTestSets
     fprintf("✅\n");
     
 end
-
 %% PCA EXTRACTION
 
 pca = PCA(0.95);
@@ -286,21 +293,30 @@ for i = 1:c.NumTestSets
     pca.toCSV(Z_test, K_test_label{i}, sprintf("test/GLAUCOMA_PCA_WAVELET_DATA_K%d.csv", i));
     
     fprintf("PCA REPORT:\n");
+    figure;
+    scatter3(Z_train(:,1), Z_train(:,2), Z_train(:,3), 40, K_train_label{i}, '*');
+    xlabel('Feature1');
+    ylabel('Feature2');
+    zlabel('Feature3');
+    colorbar;
+    grid on;
+
     pca.report();
     
 
 end
-
 %% RUN MODEL SIMULATION (K-FOLD RANDOM FOREST ON PCA FEATURES)
+
 K = c.NumTestSets;
 classNames = {'Normal (0)', 'Glaucoma (1)'};   % change to match your labels
 
 metricNames = {'Accuracy','Precision','Recall','F1','Specificity'};
 results     = zeros(K, numel(metricNames));
 trainTime   = zeros(K, 1);
-C_total     = zeros(2, 2);
+CRes = cell(K, 1);
 yTrueAll    = [];
 yPredAll    = [];
+modelRes = cell(K, 1);
 
 fprintf("\n========== K-FOLD RANDOM FOREST (K = %d) ==========\n", K);
 
@@ -325,12 +341,14 @@ for i = 1:K
     fprintf("Testing samples  : %d\n", size(x_test,1));
     fprintf("PCA features     : %d\n", size(x_train,2));
 
-    % Train Random Forest (same arguments as your example)
-    rng(42 + i);                         % reproducible, different per fold
-    model = RandomForest(200, 10, 10, 10);
+    % Train Random Forest
+    rng(42 + i);                         
+    model = RandomForest(300, 10, 15, 5);
     tic;
     model = model.fit(x_train, y_train);
     trainTime(i) = toc;
+
+    modelRes{i} = model;
 
     % Predict on the held-out fold
     y_pred = model.predict(x_test);
@@ -351,7 +369,7 @@ for i = 1:K
     results(i, :) = [accuracy, precision, recall, f1Score, specificity];
 
     % Accumulate for pooled evaluation
-    C_total  = C_total + C;
+    CRes{i} = C;
     yTrueAll = [yTrueAll; y_test];
     yPredAll = [yPredAll; y_pred];
 
@@ -364,8 +382,8 @@ for i = 1:K
     fprintf("Confusion matrix [TN FP; FN TP]:\n");
     disp(C);
 end
-
 %% K-FOLD SUMMARY
+
 resultsTable = array2table(results, 'VariableNames', metricNames);
 resultsTable.TrainTime_s = trainTime;
 resultsTable.Fold = (1:K)';
@@ -380,20 +398,27 @@ for m = 1:numel(metricNames)
         mean(results(:,m)), std(results(:,m)));
 end
 fprintf("%-12s: %.2f s total\n", "Train time", sum(trainTime));
-
-fprintf("\n========== POOLED CONFUSION MATRIX (ALL FOLDS) ==========\n");
-disp(C_total);
-
+fprintf("%-12s: %.4f ± %.4f\n", "Train time", ...
+        mean(trainTime), std(trainTime));
 %% VISUALIZATION
-figure;
-confusionchart(C_total, classNames);
-title(sprintf("Random Forest Pooled Confusion Matrix - PCA Features (%d-Fold)", K));
+
+
+for m = 1:length(metricNames)
+    [~, idx] = max(results(m));
+    names = metricNames{m};
+
+    figure;
+    confusionchart(CRes{idx}, classNames);
+    disp(names);
+    title(sprintf("Random Forest Confusion Matrix - (%d-Fold)",  idx));
+
+end
 
 figure;
-bar(results);
+bar(results(:,1:end-1));
 xlabel("Fold");
 ylabel("Score");
-legend(metricNames, 'Location', 'southoutside', 'Orientation', 'horizontal');
+legend(metricNames(1:end-1), 'Location', 'southoutside', 'Orientation', 'horizontal');
 title("Random Forest Metrics per Fold");
 ylim([0 1.05]);
 grid on;

@@ -2,6 +2,7 @@ function [img,label] = GetImages(data_path, csv_path)
 
     allFiles = dir(data_path);
     labels = readtable(csv_path);
+    
 
     reshapeSize = [256, 256, 3];
     dataSize = length(allFiles);
